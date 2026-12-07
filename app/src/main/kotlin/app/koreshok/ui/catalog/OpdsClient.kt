@@ -13,7 +13,24 @@ import java.net.URLDecoder
 object OpdsClient {
     private const val USER_AGENT = "Koreshok/1.0 (Android; OPDS)"
 
+    /** Hosts of one library: when the first does not answer, the same path is tried on the next. */
+    private val mirrors = listOf(listOf("flibusta.is", "flibusta.site"))
+
     private fun open(url: String): HttpURLConnection {
+        val host = runCatching { URL(url).host }.getOrNull()
+        val alternates = mirrors.firstOrNull { host in it }?.filter { it != host }.orEmpty()
+        var failure: IOException? = null
+        for (candidate in listOf(url) + alternates.map { url.replaceFirst("//$host", "//$it") }) {
+            try {
+                return openOnce(candidate)
+            } catch (e: IOException) {
+                failure = e
+            }
+        }
+        throw failure ?: IOException("Нет связи")
+    }
+
+    private fun openOnce(url: String): HttpURLConnection {
         var current = url
         repeat(6) {
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
