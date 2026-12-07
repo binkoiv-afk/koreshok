@@ -89,7 +89,7 @@ jobs:
       # Every build of main becomes the latest release, so
       # https://github.com/binkoiv-afk/koreshok/releases/latest/download/koreshok.apk always has the newest APK.
       - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
