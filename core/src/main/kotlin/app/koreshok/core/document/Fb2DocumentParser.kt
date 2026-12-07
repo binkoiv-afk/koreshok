@@ -15,6 +15,7 @@ import java.util.zip.ZipInputStream
 
 /** Turns a whole FB2 file into a [Document]. Every titled section starts a new chapter. */
 object Fb2DocumentParser {
+    const val NOT_A_BOOK = "Файл скачался битым: вместо книги сайт отдал свою страницу. Удалите книгу и скачайте заново."
 
     fun parse(fb2: ByteArray, fallbackTitle: String): Document {
         val root = parseXml(ByteArrayInputStream(fb2)).documentElement
@@ -22,6 +23,12 @@ object Fb2DocumentParser {
     }
 
     fun parseZipped(zip: ByteArray, fallbackTitle: String): Document {
+        if (!(zip.size > 1 && zip[0] == 'P'.code.toByte() && zip[1] == 'K'.code.toByte())) {
+            // Not an archive at all: a plain FB2 under a .zip name, or a web page saved instead of the book.
+            val head = String(zip, 0, minOf(zip.size, 4096), Charsets.ISO_8859_1)
+            if (head.contains("<FictionBook")) return parse(zip, fallbackTitle)
+            throw IllegalArgumentException(NOT_A_BOOK)
+        }
         ZipInputStream(ByteArrayInputStream(zip)).use { stream ->
             while (true) {
                 val entry = stream.nextEntry ?: break
@@ -31,7 +38,7 @@ object Fb2DocumentParser {
                 }
             }
         }
-        throw IllegalArgumentException("No .fb2 file in archive")
+        throw IllegalArgumentException("В архиве нет книги в формате FB2")
     }
 
     private class Builder(private val root: Element, private val fallbackTitle: String) {

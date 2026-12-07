@@ -16,13 +16,19 @@ object OpdsClient {
     /** Hosts of one library: when the first does not answer, the same path is tried on the next. */
     private val mirrors = listOf(listOf("flibusta.is", "flibusta.site"))
 
-    private fun open(url: String): HttpURLConnection {
+    private fun open(url: String, book: Boolean = false): HttpURLConnection {
         val host = runCatching { URL(url).host }.getOrNull()
         val alternates = mirrors.firstOrNull { host in it }?.filter { it != host }.orEmpty()
         var failure: IOException? = null
         for (candidate in listOf(url) + alternates.map { url.replaceFirst("//$host", "//$it") }) {
             try {
-                return openOnce(candidate)
+                val connection = openOnce(candidate)
+                // A book link that answers with a web page is a block or error page, not the book.
+                if (book && connection.contentType.orEmpty().startsWith("text/html")) {
+                    connection.disconnect()
+                    throw IOException("Сайт отдал страницу вместо книги")
+                }
+                return connection
             } catch (e: IOException) {
                 failure = e
             }
@@ -68,7 +74,7 @@ object OpdsClient {
     /** Saves a book into [dir], named after the server's file name or [fallbackName]. */
     suspend fun download(url: String, dir: File, fallbackName: String, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
-            val connection = open(url)
+            val connection = open(url, book = true)
             try {
                 val name = fileName(connection.getHeaderField("Content-Disposition")) ?: fallbackName
                 val target = uniqueFile(dir, sanitize(name))
