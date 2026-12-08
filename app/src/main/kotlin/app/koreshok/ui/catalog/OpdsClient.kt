@@ -30,7 +30,8 @@ object OpdsClient {
                 }
                 return connection
             } catch (e: IOException) {
-                failure = e
+                // The main address's error is the one worth showing; a mirror's is secondary.
+                if (failure == null) failure = e
             }
         }
         throw failure ?: IOException("Нет связи")
