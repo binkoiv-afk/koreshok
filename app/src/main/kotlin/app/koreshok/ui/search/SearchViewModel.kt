@@ -41,6 +41,7 @@ class SearchViewModel(
     db: AppDatabase,
     library: LibraryRepository,
     private val service: CatalogService,
+    private val session: android.content.SharedPreferences,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -51,7 +52,7 @@ class SearchViewModel(
     val submitted: StateFlow<String> = _submitted.asStateFlow()
 
     val catalogs: StateFlow<List<CatalogLink>> = db.catalogs().observeAll()
-        .map { saved -> OpdsPresets.all.filter { it.searchable }.map { CatalogLink(null, it.title, it.url) } + saved.map { CatalogLink(it.id, it.title, it.url) } }
+        .map { saved -> (OpdsPresets.all.filter { it.searchable }.map { CatalogLink(null, it.title, it.url) } + saved.map { CatalogLink(it.id, it.title, it.url) }).distinctBy { it.url } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, OpdsPresets.all.filter { it.searchable }.map { CatalogLink(null, it.title, it.url) })
 
     /** Catalog URLs switched off for search by the user. */
@@ -69,12 +70,21 @@ class SearchViewModel(
 
     private var searchJob: Job? = null
 
+    init {
+        // The last search comes back after the app was closed or killed, so nothing is lost.
+        session.getString(LAST_QUERY, null)?.takeIf { it.isNotBlank() }?.let {
+            _query.value = it
+            submit()
+        }
+    }
+
     fun setQuery(value: String) {
         _query.value = value
         if (value.isBlank()) {
             searchJob?.cancel()
             _submitted.value = ""
             _sections.value = emptyList()
+            session.edit().remove(LAST_QUERY).apply()
         }
     }
 
@@ -86,6 +96,7 @@ class SearchViewModel(
         val text = _query.value.trim()
         if (text.isEmpty()) return
         _submitted.value = text
+        session.edit().putString(LAST_QUERY, text).apply()
         val targets = catalogs.value.filter { it.url !in _disabled.value }
         _sections.value = targets.map { SearchSection(it, CatalogSearch.Loading) }
         searchJob?.cancel()
@@ -108,10 +119,12 @@ class SearchViewModel(
     fun download(entry: OpdsEntry, file: OpdsDownload) = service.download(entry, file)
 
     companion object {
+        private const val LAST_QUERY = "search.query"
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as KoreshokApp
-                SearchViewModel(app.database, app.library, app.catalogs)
+                SearchViewModel(app.database, app.library, app.catalogs, app.getSharedPreferences("session", android.content.Context.MODE_PRIVATE))
             }
         }
     }

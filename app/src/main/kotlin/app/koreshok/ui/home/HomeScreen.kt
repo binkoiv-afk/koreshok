@@ -82,7 +82,12 @@ fun HomeScreen(onRead: (String) -> Unit) {
     val state by library.state.collectAsStateWithLifecycle()
     val update by library.update.collectAsStateWithLifecycle()
     val checkMessage by library.checkMessage.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableStateOf(HomeTab.SHELF) }
+    // The open tab survives the app being closed, so returning lands where the reader left off.
+    val session = remember { context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE) }
+    var tab by rememberSaveable {
+        mutableStateOf(runCatching { HomeTab.valueOf(session.getString("tab", null)!!) }.getOrDefault(HomeTab.SHELF))
+    }
+    LaunchedEffect(tab) { session.edit().putString("tab", tab.name).apply() }
     var arranging by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf<String?>(null) }
     var randomUri by rememberSaveable { mutableStateOf<String?>(null) }

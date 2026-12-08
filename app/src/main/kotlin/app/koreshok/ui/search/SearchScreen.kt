@@ -325,7 +325,8 @@ fun SearchContent(
                             }
                         }
                     }
-                    val shown = results.books.take(PREVIEW)
+                    // Catalogs can list one book twice; a repeated key would crash the list while scrolling.
+                    val shown = results.books.distinctBy { "${it.id}:${it.title}" }.take(PREVIEW)
                     items(shown, key = { "${section.catalog.url}:${it.id}:${it.title}" }) { entry ->
                         CatalogBook(entry, downloads, onDownload, onRead)
                     }
