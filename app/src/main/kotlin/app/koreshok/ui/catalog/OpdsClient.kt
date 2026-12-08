@@ -5,83 +5,75 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.util.concurrent.TimeUnit
 import java.net.URL
 import java.net.URLDecoder
 
-/** Minimal HTTP for catalogs. Follows redirects across http/https, which HttpURLConnection will not. */
+/**
+ * Minimal HTTP for catalogs. When the phone's DNS cannot find a library's address (providers and
+ * networks often hide book sites), the address is asked from Cloudflare over HTTPS instead.
+ */
 object OpdsClient {
     private const val USER_AGENT = "Koreshok/1.0 (Android; OPDS)"
 
     /** Hosts of one library: when the first does not answer, the same path is tried on the next. */
     private val mirrors = listOf(listOf("flibusta.is", "flibusta.site"))
 
-    private fun open(url: String, book: Boolean = false): HttpURLConnection {
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .dns(FallbackDns)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private fun open(url: String, book: Boolean = false): Response {
         val host = runCatching { URL(url).host }.getOrNull()
         val alternates = mirrors.firstOrNull { host in it }?.filter { it != host }.orEmpty()
         var failure: IOException? = null
         for (candidate in listOf(url) + alternates.map { url.replaceFirst("//$host", "//$it") }) {
             try {
-                val connection = openOnce(candidate)
+                val response = client.newCall(Request.Builder().url(candidate).header("User-Agent", USER_AGENT).build()).execute()
+                if (!response.isSuccessful) {
+                    response.close()
+                    throw IOException("Сервер ответил ${response.code}")
+                }
                 // A book link that answers with a web page is a block or error page, not the book.
-                if (book && connection.contentType.orEmpty().startsWith("text/html")) {
-                    connection.disconnect()
+                if (book && response.header("Content-Type").orEmpty().startsWith("text/html")) {
+                    response.close()
                     throw IOException("Сайт отдал страницу вместо книги")
                 }
-                return connection
+                return response
             } catch (e: IOException) {
                 // The main address's error is the one worth showing; a mirror's is secondary.
                 if (failure == null) failure = e
+            } catch (e: IllegalArgumentException) {
+                if (failure == null) failure = IOException("Неверный адрес: $candidate")
             }
         }
         throw failure ?: IOException("Нет связи")
     }
 
-    private fun openOnce(url: String): HttpURLConnection {
-        var current = url
-        repeat(6) {
-            val connection = (URL(current).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 8_000
-                readTimeout = 15_000
-                setRequestProperty("User-Agent", USER_AGENT)
-            }
-            val code = connection.responseCode
-            if (code in 300..399) {
-                val location = connection.getHeaderField("Location") ?: throw IOException("Redirect without Location")
-                connection.disconnect()
-                current = URL(URL(current), location).toString()
-            } else {
-                if (code !in 200..299) {
-                    connection.disconnect()
-                    throw IOException("Сервер ответил $code")
-                }
-                return connection
-            }
-        }
-        throw IOException("Слишком много перенаправлений")
-    }
-
     suspend fun fetch(url: String): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
-        val connection = open(url)
-        try {
-            val bytes = connection.inputStream.use { it.readAtMost(16 * 1024 * 1024) } ?: throw IOException("Ответ слишком большой")
-            bytes to connection.url.toString()
-        } finally {
-            connection.disconnect()
+        open(url).use { response ->
+            val bytes = response.body!!.byteStream().use { it.readAtMost(16 * 1024 * 1024) } ?: throw IOException("Ответ слишком большой")
+            bytes to response.request.url.toString()
         }
     }
 
     /** Saves a book into [dir], named after the server's file name or [fallbackName]. */
     suspend fun download(url: String, dir: File, fallbackName: String, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
-            val connection = open(url, book = true)
-            try {
-                val name = fileName(connection.getHeaderField("Content-Disposition")) ?: fallbackName
+            open(url, book = true).use { response ->
+                val name = fileName(response.header("Content-Disposition")) ?: fallbackName
                 val target = uniqueFile(dir, sanitize(name))
-                val total = connection.contentLengthLong.takeIf { it > 0 }
+                val body = response.body!!
+                val total = body.contentLength().takeIf { it > 0 }
                 val partial = File(dir, target.name + ".part")
-                connection.inputStream.use { input ->
+                body.byteStream().use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var done = 0L
@@ -96,8 +88,6 @@ object OpdsClient {
                 }
                 if (!partial.renameTo(target)) throw IOException("Не удалось сохранить файл")
                 target
-            } finally {
-                connection.disconnect()
             }
         }
 
