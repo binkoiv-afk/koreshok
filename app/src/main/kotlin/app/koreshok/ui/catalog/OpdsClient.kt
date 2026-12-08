@@ -41,8 +41,8 @@ object OpdsClient {
         repeat(6) {
             val connection = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 30_000
+                connectTimeout = 8_000
+                readTimeout = 15_000
                 setRequestProperty("User-Agent", USER_AGENT)
             }
             val code = connection.responseCode

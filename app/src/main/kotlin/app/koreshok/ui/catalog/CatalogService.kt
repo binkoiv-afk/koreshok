@@ -62,7 +62,30 @@ class CatalogService(private val library: LibraryRepository) {
         return template
     }
 
+    /**
+     * Searches by the whole query; when that finds no books and the query has several words
+     * (title and author typed together, like "женщины чарльз"), searches by each word alone and
+     * keeps the books whose title and authors match all the words.
+     */
     suspend fun search(rootUrl: String, query: String): CatalogResults {
+        val first = searchOnce(rootUrl, query)
+        val words = query.split(Regex("\\s+")).filter { it.length >= 3 }
+        if (first.books.isNotEmpty() || words.size < 2) return first
+        for (word in words.sortedByDescending { it.length }.take(3)) {
+            val found = runCatching { searchOnce(rootUrl, word) }.getOrNull() ?: continue
+            val books = found.books.filter { entry -> matchesAll(entry.title + " " + entry.authors.joinToString(" "), words) }
+            if (books.isNotEmpty()) return found.copy(books = books, folders = first.folders)
+        }
+        return first
+    }
+
+    private fun matchesAll(text: String, words: List<String>): Boolean {
+        val haystack = text.lowercase().replace('ё', 'е')
+        // A word's start is enough, so "чарльз" finds "Чарльза" and "женщины" finds "Женщина".
+        return words.all { haystack.contains(it.lowercase().replace('ё', 'е').take(5)) }
+    }
+
+    private suspend fun searchOnce(rootUrl: String, query: String): CatalogResults {
         val template = searchTemplate(rootUrl) ?: throw UnsupportedOperationException("В этом каталоге нет поиска")
         var feedUrl = OpdsParser.searchUrl(template, query)
         var feed = fetchFeed(feedUrl)

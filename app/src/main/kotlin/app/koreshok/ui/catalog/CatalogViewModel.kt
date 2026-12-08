@@ -107,7 +107,7 @@ class CatalogViewModel(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                updateTop { it.copy(loading = false, error = e.message ?: "Не удалось загрузить каталог") }
+                updateTop { it.copy(loading = false, error = app.koreshok.ui.search.SearchViewModel.explain(e).replaceFirstChar { it.uppercase() }) }
             }
         }
     }

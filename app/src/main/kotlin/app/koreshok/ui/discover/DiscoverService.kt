@@ -134,7 +134,7 @@ class DiscoverService(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            RowState.Failed(e.message ?: "нет связи")
+            RowState.Failed(app.koreshok.ui.search.SearchViewModel.explain(e))
         }
         _rows.update { rows -> rows.map { if (it.key == key) it.copy(state = state) else it } }
     }

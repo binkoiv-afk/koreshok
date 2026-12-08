@@ -105,10 +105,12 @@ class SearchViewModel(
             targets.forEach { catalog ->
                 launch {
                     val result = try {
-                        CatalogSearch.Found(service.search(catalog.url, text))
+                        CatalogSearch.Found(kotlinx.coroutines.withTimeout(SEARCH_LIMIT_MS) { service.search(catalog.url, text) })
+                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        CatalogSearch.Failed("сайт не ответил за ${SEARCH_LIMIT_MS / 1000} секунд")
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
-                        CatalogSearch.Failed(e.message ?: "нет ответа")
+                        CatalogSearch.Failed(explain(e))
                     }
                     _sections.update { list -> list.map { if (it.catalog.url == catalog.url) it.copy(state = result) else it } }
                 }
@@ -120,6 +122,24 @@ class SearchViewModel(
 
     companion object {
         private const val LAST_QUERY = "search.query"
+        private const val SEARCH_LIMIT_MS = 30_000L
+
+        /** Network errors in words a reader understands, not Java's. */
+        fun explain(e: Exception): String {
+            val message = e.message.orEmpty()
+            val code = Regex("ответил (\\d{3})").find(message)?.groupValues?.get(1)?.toIntOrNull()
+            return when {
+                code != null && code >= 500 -> "сайт сейчас не работает (ошибка $code), попробуйте позже"
+                code == 403 || code == 451 -> "сайт закрыт для вашей сети, нужен VPN"
+                e is java.net.UnknownHostException -> "сайт не находится: нет интернета или адрес заблокирован"
+                e is java.net.SocketTimeoutException -> "сайт слишком долго не отвечает"
+                e is javax.net.ssl.SSLException -> "не получилось защищённое соединение с сайтом"
+                message.contains("end of stream") || message.contains("reset") -> "сайт оборвал соединение, возможно, он заблокирован в вашей сети"
+                e is java.net.ConnectException -> "сайт не принимает соединение"
+                message.isNotBlank() && !message.contains("@") -> message
+                else -> "нет ответа"
+            }
+        }
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
